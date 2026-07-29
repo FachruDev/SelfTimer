@@ -10,7 +10,11 @@ import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,8 +28,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -53,8 +59,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -77,6 +85,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -104,6 +114,10 @@ import com.example.selftimer.domain.ScheduleEngine
 import com.example.selftimer.ui.ConfirmDialogState
 import com.example.selftimer.ui.DetailState
 import com.example.selftimer.ui.SelfTimerViewModel
+import com.example.selftimer.ui.theme.SelfTimerAccent
+import com.example.selftimer.ui.theme.SelfTimerPrimary
+import com.example.selftimer.ui.theme.SelfTimerSecondary
+import com.example.selftimer.ui.theme.SelfTimerSoftAccent
 import com.example.selftimer.ui.theme.SelfTimerTheme
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
@@ -193,7 +207,10 @@ private fun SelfTimerBottomBar(navController: NavHostController) {
     val entry by navController.currentBackStackEntryAsState()
     val current = entry?.destination?.route
 
-    NavigationBar {
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
+    ) {
         items.forEach { route ->
             NavigationBarItem(
                 selected = current == route.value,
@@ -216,45 +233,92 @@ private fun DashboardScreen(viewModel: SelfTimerViewModel, navController: NavHos
     val context = LocalContext.current
     val permissionStatus = remember { PermissionStatus.from(context) }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    ScreenList {
         item {
-            Header(title = "SelfTimer", subtitle = "Profile aktif, sleep schedule, dan gate pribadi.")
+            AppHero(
+                title = "SelfTimer",
+                subtitle = "Focus gate pribadi untuk tidur dan batas app.",
+                icon = Icons.Default.Lock,
+                trailing = {
+                    StatusPill(
+                        text = if (dashboard.activeProfile != null) "Aktif" else "Standby",
+                        active = dashboard.activeProfile != null,
+                    )
+                },
+            )
         }
         item {
-            InfoCard {
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Status sekarang", style = MaterialTheme.typography.labelLarge)
-                        Text(dashboard.activeNowLabel, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                colors = CardDefaults.cardColors(containerColor = SelfTimerPrimary),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Status sekarang", color = SelfTimerSoftAccent, style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                dashboard.activeNowLabel,
+                                color = Color.White,
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (dashboard.overlap) {
+                            StatusPill(text = "Overlap", active = true)
+                        }
                     }
-                    if (dashboard.overlap) {
-                        AssistChip(onClick = {}, label = { Text("Overlap") })
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Next: ${dashboard.nextScheduleLabel}",
+                            color = Color.White.copy(alpha = 0.86f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "${dashboard.profiles.count { it.isActive }} aktif",
+                            color = SelfTimerSoftAccent,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Text("Jadwal berikutnya: ${dashboard.nextScheduleLabel}")
-                Text("Profile aktif: ${dashboard.profiles.count { it.isActive }} / ${dashboard.profiles.size}")
             }
         }
         item {
-            SectionTitle("Permissions")
-            StatusRow("Usage Access", permissionStatus.usageAccess)
-            StatusRow("Notifications", permissionStatus.notifications)
-            StatusRow("Exact Alarm", permissionStatus.exactAlarm)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricTile(
+                    label = "Profiles",
+                    value = "${dashboard.profiles.size}",
+                    icon = Icons.Default.Tune,
+                    modifier = Modifier.weight(1f),
+                )
+                MetricTile(
+                    label = "Active",
+                    value = "${dashboard.profiles.count { it.isActive }}",
+                    icon = Icons.Default.Check,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        item {
+            InfoCard {
+                SectionTitle("Permissions")
+                StatusRow("Usage Access", permissionStatus.usageAccess)
+                StatusRow("Notifications", permissionStatus.notifications)
+                StatusRow("Exact Alarm", permissionStatus.exactAlarm)
+            }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { navController.navigate(Route.Profiles.value) }) {
+                Button(onClick = { navController.navigate(Route.Profiles.value) }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.Tune, contentDescription = null)
                     Text(" Profiles")
                 }
-                OutlinedButton(onClick = { navController.navigate(Route.Gate.value) }) {
+                OutlinedButton(onClick = { navController.navigate(Route.Gate.value) }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.Lock, contentDescription = null)
                     Text(" Test Gate")
                 }
@@ -270,40 +334,42 @@ private fun ProfilesScreen(viewModel: SelfTimerViewModel, navController: NavHost
     var newName by rememberSaveable { mutableStateOf("") }
     val newNameError = if (newName.isBlank()) "Nama profile wajib diisi." else null
 
-    Scaffold { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    ScreenList {
             item {
-                Header("Profiles", "Tambah, hapus, aktifkan, atau edit sleep schedule.")
-                ValidatedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = "Nama profile baru",
-                    error = newNameError,
-                    modifier = Modifier.fillMaxWidth(),
+                AppHero(
+                    title = "Profiles",
+                    subtitle = "Kelola beberapa jadwal dan aktifkan sesuai kebutuhan.",
+                    icon = Icons.Default.Tune,
                 )
-                Button(
-                    onClick = {
-                        viewModel.createProfile(newName) {
-                            newName = ""
-                            navController.navigate(Route.Detail.value)
-                        }
-                    },
-                    enabled = newNameError == null && !uiState.isBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Text(" Tambah profile")
+            }
+            item {
+                InfoCard {
+                    SectionTitle("Profile baru")
+                    ValidatedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = "Nama profile baru",
+                        error = newNameError,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.createProfile(newName) {
+                                newName = ""
+                                navController.navigate(Route.Detail.value)
+                            }
+                        },
+                        enabled = newNameError == null && !uiState.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Text(" Tambah profile")
+                    }
                 }
             }
             if (profiles.isEmpty()) {
                 item {
-                    InfoCard { Text("Belum ada profile. Buat satu profile dulu untuk mulai.") }
+                    EmptyCard("Belum ada profile. Buat satu profile dulu untuk mulai.")
                 }
             }
             items(profiles, key = { it.id }) { profile ->
@@ -316,24 +382,25 @@ private fun ProfilesScreen(viewModel: SelfTimerViewModel, navController: NavHost
                     },
                 )
             }
-        }
     }
 }
 
 @Composable
 private fun ProfileRow(profile: ProfileEntity, onToggle: (Boolean) -> Unit, onOpen: () -> Unit) {
-    InfoCard {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(profile.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("${profile.obstacleCount} obstacle", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ListItemCard(
+        title = profile.name,
+        subtitle = "${profile.obstacleCount} obstacle",
+        icon = Icons.Default.Lock,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusPill(text = if (profile.isActive) "On" else "Off", active = profile.isActive)
+                Switch(checked = profile.isActive, onCheckedChange = onToggle)
+                IconButton(onClick = onOpen) {
+                    Icon(Icons.Default.Tune, contentDescription = "Edit")
+                }
             }
-            Switch(checked = profile.isActive, onCheckedChange = onToggle)
-            IconButton(onClick = onOpen) {
-                Icon(Icons.Default.Tune, contentDescription = "Edit")
-            }
-        }
-    }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -384,15 +451,31 @@ private fun ProfileDetailScreen(viewModel: SelfTimerViewModel, navController: Na
         )
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item { Header("Profile Detail", "Atur jadwal, alarm, whitelist, dan app limit.") }
+    ScreenList {
+        item {
+            AppHero(
+                title = "Profile Detail",
+                subtitle = "Atur schedule, alarm, whitelist, dan app limit.",
+                icon = Icons.Default.Tune,
+                trailing = { StatusPill(text = if (active) "Aktif" else "Nonaktif", active = active) },
+            )
+        }
         item {
             InfoCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    MiniMetric("Hari", ScheduleEngine.dayLabel(dayMask), Icons.Default.Check, Modifier.weight(1f))
+                    MiniMetric("Gate", "${obstacle.ifBlank { "0" }}x", Icons.Default.Lock, Modifier.weight(1f))
+                }
+                Text(
+                    "Tidur ${start.ifBlank { "--:--" }} sampai ${end.ifBlank { "--:--" }}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SelfTimerPrimary,
+                )
+            }
+        }
+        item {
+            InfoCard {
+                SectionTitle("Basic")
                 ValidatedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -701,27 +784,84 @@ private fun SleepGateScreen(viewModel: SelfTimerViewModel) {
         return
     }
 
+    val animatedX by animateFloatAsState(
+        targetValue = buttonX,
+        animationSpec = tween(durationMillis = 450),
+        label = "sleepGateButtonX",
+    )
+    val animatedY by animateFloatAsState(
+        targetValue = buttonY,
+        animationSpec = tween(durationMillis = 450),
+        label = "sleepGateButtonY",
+    )
+    val progress by animateFloatAsState(
+        targetValue = ((step - 1).coerceAtLeast(0).toFloat() / obstacleCount.coerceAtLeast(1)).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 350),
+        label = "sleepGateProgress",
+    )
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.primary)
+            .background(
+                Brush.verticalGradient(
+                    listOf(SelfTimerPrimary, SelfTimerSecondary, Color(0xFF111827)),
+                ),
+            )
             .padding(24.dp),
     ) {
-        Column {
-            Text("Sleep Gate", color = Color.White, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text("Obstacle ${step.coerceAtMost(obstacleCount)} / $obstacleCount", color = MaterialTheme.colorScheme.tertiary)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SelfTimerSoftAccent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = SelfTimerSoftAccent)
+                }
+                Column {
+                    Text("Sleep Gate", color = Color.White, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                    Text("Obstacle ${step.coerceAtMost(obstacleCount)} / $obstacleCount", color = SelfTimerSoftAccent)
+                }
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+                color = SelfTimerAccent,
+                trackColor = Color.White.copy(alpha = 0.18f),
+            )
         }
 
         if (step <= obstacleCount) {
             val label = if (delayLeft > 0) "Tunggu ${delayLeft}s" else messages[(step - 1) % messages.size]
-            Button(
-                onClick = {
-                    if (delayLeft == 0) delayLeft = 5
-                },
-                enabled = delayLeft == 0,
-                modifier = Modifier.offset(x = maxWidth * buttonX, y = maxHeight * buttonY),
+            Card(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.10f)),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
             ) {
-                Text(label)
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Kalau memang perlu buka, selesaikan semua langkah dulu.", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    Text("Tombol akan pindah posisi setiap berhasil diklik.", color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            Button(
+                onClick = { if (delayLeft == 0) delayLeft = 5 },
+                enabled = delayLeft == 0,
+                modifier = Modifier.offset(x = maxWidth * animatedX, y = maxHeight * animatedY),
+                colors = ButtonDefaults.buttonColors(containerColor = SelfTimerAccent),
+            ) {
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
             Column(
@@ -730,13 +870,12 @@ private fun SleepGateScreen(viewModel: SelfTimerViewModel) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Masukkan PIN emergency", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                OutlinedTextField(
+                ValidatedTextField(
                     value = pin,
                     onValueChange = { pin = it.filter(Char::isDigit).take(8) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    label = { Text(if (pinState.isConfigured) "PIN" else "PIN belum diset, isi bebas lalu set di Settings") },
-                    singleLine = true,
+                    label = if (pinState.isConfigured) "PIN" else "PIN belum diset",
                 )
                 Button(onClick = {
                     if (!pinState.isConfigured) {
@@ -767,13 +906,15 @@ private fun StatsScreen(viewModel: SelfTimerViewModel) {
     var reached by rememberSaveable { mutableStateOf(false) }
     val validation = FormValidators.validateManualStat(label, packageName, minutes)
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item { Header("Stats", "Statistik sederhana dan input manual untuk V1.") }
+    ScreenList {
+        item {
+            AppHero(
+                title = "Stats",
+                subtitle = "Pantau penggunaan app dan limit harian.",
+                icon = Icons.Default.BarChart,
+                trailing = { StatusPill("${stats.size} item", active = stats.isNotEmpty()) },
+            )
+        }
         item {
             Button(
                 onClick = { viewModel.refreshUsageStats() },
@@ -786,6 +927,7 @@ private fun StatsScreen(viewModel: SelfTimerViewModel) {
         }
         item {
             InfoCard {
+                SectionTitle("Tambah stat manual")
                 ValidatedTextField(
                     value = label,
                     onValueChange = { label = it },
@@ -827,19 +969,22 @@ private fun StatsScreen(viewModel: SelfTimerViewModel) {
         }
         if (stats.isEmpty()) {
             item {
-                InfoCard { Text("Belum ada statistik. Refresh dari Usage Access atau tambah stat manual.") }
+                EmptyCard("Belum ada statistik. Refresh dari Usage Access atau tambah stat manual.")
             }
         }
         items(stats, key = { it.id }) { stat ->
-            InfoCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stat.label, fontWeight = FontWeight.Bold)
-                        Text("${stat.dateKey} - ${stat.usedMinutes} menit")
+            ListItemCard(
+                title = stat.label,
+                subtitle = "${stat.dateKey} - ${stat.usedMinutes} menit",
+                icon = Icons.Default.BarChart,
+                trailing = {
+                    if (stat.limitReached) {
+                        StatusPill("Limit", active = true)
+                    } else {
+                        StatusPill("Normal", active = false)
                     }
-                    if (stat.limitReached) Icon(Icons.Default.Check, contentDescription = "Limit tercapai")
-                }
-            }
+                },
+            )
         }
     }
 }
@@ -854,13 +999,14 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel) {
     val pinError = FormValidators.validatePin(pin)
     val backupError = FormValidators.validateBackupJson(backup)
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item { Header("Settings", "PIN, permission, dan backup config.") }
+    ScreenList {
+        item {
+            AppHero(
+                title = "Settings",
+                subtitle = "PIN, permission, dan backup config.",
+                icon = Icons.Default.Settings,
+            )
+        }
         item {
             InfoCard {
                 SectionTitle("Emergency PIN")
@@ -971,9 +1117,12 @@ private fun SettingsButton(label: String, icon: ImageVector, onClick: () -> Unit
 
 @Composable
 private fun Header(title: String, subtitle: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -983,18 +1132,171 @@ private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun InfoCard(content: @Composable ColumnScope.() -> Unit) {
+private fun InfoCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Card(
         shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             content = content,
         )
     }
+}
+
+@Composable
+private fun ScreenList(
+    modifier: Modifier = Modifier,
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 16.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun AppHero(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(SelfTimerPrimary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = SelfTimerSoftAccent)
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun StatusPill(
+    text: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val background = if (active) SelfTimerSoftAccent else MaterialTheme.colorScheme.surfaceVariant
+    val content = if (active) SelfTimerPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(background)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(if (active) SelfTimerAccent else MaterialTheme.colorScheme.outline),
+        )
+        Text(text, color = content, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun IconBadge(icon: ImageVector, color: Color = SelfTimerPrimary) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(color.copy(alpha = 0.10f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun MetricTile(label: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    InfoCard(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            IconBadge(icon)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniMetric(label: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        IconBadge(icon, SelfTimerSecondary)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun ListItemCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    trailing: @Composable () -> Unit,
+) {
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            IconBadge(icon, SelfTimerSecondary)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            trailing()
+        }
+    }
+}
+
+@Composable
+private fun EmptyCard(message: String) {
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            IconBadge(Icons.Default.Check, MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun ModernDivider() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
 }
 
 @Composable
@@ -1081,15 +1383,21 @@ private fun EmptyState(message: String) {
 
 @Composable
 private fun StatusRow(label: String, granted: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Icon(
-            imageVector = if (granted) Icons.Default.Check else Icons.Default.Close,
-            contentDescription = null,
-            tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(20.dp),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        IconBadge(
+            icon = if (granted) Icons.Default.Check else Icons.Default.Close,
+            color = if (granted) SelfTimerPrimary else MaterialTheme.colorScheme.error,
         )
-        Text(" $label", modifier = Modifier.weight(1f))
-        Text(if (granted) "OK" else "Perlu izin")
+        Spacer(Modifier.width(10.dp))
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        StatusPill(if (granted) "OK" else "Perlu izin", active = granted)
     }
 }
 
