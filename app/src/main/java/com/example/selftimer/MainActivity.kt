@@ -76,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -90,6 +91,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -97,6 +99,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -151,14 +155,23 @@ private sealed class Route(val value: String, val label: String, val icon: Image
     data object Stats : Route("stats", "Stats", Icons.Default.BarChart)
     data object Settings : Route("settings", "Settings", Icons.Default.Settings)
     data object Detail : Route("detail", "Detail", Icons.Default.Tune)
+    data object Onboarding : Route("onboarding", "Setup", Icons.Default.Shield)
+    data object Permissions : Route("permissions", "Permissions", Icons.Default.Shield)
 }
 
 @Composable
 private fun SelfTimerApp(viewModel: SelfTimerViewModel, startInGate: Boolean) {
     val navController = rememberNavController()
-    val startDestination = if (startInGate) Route.Gate.value else Route.Dashboard.value
+    val onboardingCompleted by viewModel.onboardingCompleted.collectAsState()
+    val startDestination = when {
+        startInGate -> Route.Gate.value
+        onboardingCompleted -> Route.Dashboard.value
+        else -> Route.Onboarding.value
+    }
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val navEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navEntry?.destination?.route
 
     LaunchedEffect(uiState.snackbarMessage) {
         val message = uiState.snackbarMessage ?: return@LaunchedEffect
@@ -166,11 +179,22 @@ private fun SelfTimerApp(viewModel: SelfTimerViewModel, startInGate: Boolean) {
         viewModel.consumeSnackbar()
     }
 
+    LaunchedEffect(onboardingCompleted, startInGate) {
+        if (onboardingCompleted && !startInGate) {
+            navController.navigate(Route.Dashboard.value) {
+                popUpTo(Route.Onboarding.value) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                SelfTimerBottomBar(navController)
+                if (currentRoute != Route.Onboarding.value) {
+                    SelfTimerBottomBar(navController)
+                }
             },
         ) { padding ->
             NavHost(
@@ -183,7 +207,9 @@ private fun SelfTimerApp(viewModel: SelfTimerViewModel, startInGate: Boolean) {
                 composable(Route.Detail.value) { ProfileDetailScreen(viewModel, navController) }
                 composable(Route.Gate.value) { SleepGateScreen(viewModel) }
                 composable(Route.Stats.value) { StatsScreen(viewModel) }
-                composable(Route.Settings.value) { SettingsScreen(viewModel) }
+                composable(Route.Settings.value) { SettingsScreen(viewModel, navController) }
+                composable(Route.Onboarding.value) { OnboardingScreen(viewModel, navController) }
+                composable(Route.Permissions.value) { PermissionCenterScreen(viewModel, navController) }
             }
         }
 
@@ -230,8 +256,7 @@ private fun SelfTimerBottomBar(navController: NavHostController) {
 @Composable
 private fun DashboardScreen(viewModel: SelfTimerViewModel, navController: NavHostController) {
     val dashboard by viewModel.dashboard.collectAsState()
-    val context = LocalContext.current
-    val permissionStatus = remember { PermissionStatus.from(context) }
+    val permissionStatus = rememberPermissionStatus()
 
     ScreenList {
         item {
@@ -307,9 +332,7 @@ private fun DashboardScreen(viewModel: SelfTimerViewModel, navController: NavHos
         item {
             InfoCard {
                 SectionTitle("Permissions")
-                StatusRow("Usage Access", permissionStatus.usageAccess)
-                StatusRow("Notifications", permissionStatus.notifications)
-                StatusRow("Exact Alarm", permissionStatus.exactAlarm)
+                PermissionSummary(status = permissionStatus, onOpen = { navController.navigate(Route.Permissions.value) })
             }
         }
         item {
@@ -321,6 +344,161 @@ private fun DashboardScreen(viewModel: SelfTimerViewModel, navController: NavHos
                 OutlinedButton(onClick = { navController.navigate(Route.Gate.value) }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.Lock, contentDescription = null)
                     Text(" Test Gate")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingScreen(viewModel: SelfTimerViewModel, navController: NavHostController) {
+    val pinState by viewModel.pinState.collectAsState()
+    val profiles by viewModel.profiles.collectAsState()
+    val uiState by viewModel.uiState.collectAsState()
+    val permissionStatus = rememberPermissionStatus()
+    var pin by rememberSaveable { mutableStateOf("") }
+    val pinError = FormValidators.validatePin(pin)
+    val hasProfile = profiles.isNotEmpty()
+    val canFinish = pinState.isConfigured && hasProfile && !uiState.isBusy
+
+    ScreenList {
+        item {
+            AppHero(
+                title = "Setup awal",
+                subtitle = "Siapkan PIN, profile default, dan izin utama SelfTimer.",
+                icon = Icons.Default.Shield,
+                trailing = { StatusPill(if (canFinish) "Ready" else "Setup", active = canFinish) },
+            )
+        }
+        item {
+            InfoCard {
+                SectionTitle("1. Emergency PIN")
+                Text(
+                    if (pinState.isConfigured) "PIN sudah tersimpan." else "PIN dipakai untuk membuka Sleep Gate setelah semua obstacle selesai.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!pinState.isConfigured) {
+                    ValidatedTextField(
+                        value = pin,
+                        onValueChange = { pin = it.filter(Char::isDigit).take(8) },
+                        label = "PIN baru",
+                        error = pinError,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.setPin(pin)
+                            pin = ""
+                        },
+                        enabled = pinError == null && !uiState.isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Save, contentDescription = null)
+                        Text(" Simpan PIN")
+                    }
+                }
+            }
+        }
+        item {
+            InfoCard {
+                SectionTitle("2. Profile default")
+                Text(
+                    if (hasProfile) "Profile Weeknight sudah dibuat otomatis." else "Profile default akan dibuat otomatis saat app dibuka.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    MiniMetric("Profiles", "${profiles.size}", Icons.Default.Tune, Modifier.weight(1f))
+                    MiniMetric("Aktif", "${profiles.count { it.isActive }}", Icons.Default.Check, Modifier.weight(1f))
+                }
+            }
+        }
+        item {
+            InfoCard {
+                SectionTitle("3. Permissions")
+                PermissionSummary(status = permissionStatus, onOpen = { navController.navigate(Route.Permissions.value) })
+            }
+        }
+        item {
+            Button(
+                onClick = { viewModel.completeOnboarding() },
+                enabled = canFinish,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null)
+                Text(" Selesai setup")
+            }
+            if (!canFinish) {
+                Text(
+                    "Simpan PIN dulu. Permission bisa dilengkapi sekarang atau nanti dari Settings.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionCenterScreen(viewModel: SelfTimerViewModel, navController: NavHostController) {
+    val context = LocalContext.current
+    val status = rememberPermissionStatus()
+
+    ScreenList {
+        item {
+            AppHero(
+                title = "Permissions",
+                subtitle = "Aktifkan izin agar schedule, statistik, dan alarm bekerja stabil.",
+                icon = Icons.Default.Shield,
+                trailing = { StatusPill(if (status.allGranted) "Lengkap" else "Perlu setup", active = status.allGranted) },
+            )
+        }
+        item {
+            PermissionActionCard(
+                title = "Usage Access",
+                description = "Dipakai untuk membaca durasi pemakaian app dan mengecek limit harian.",
+                granted = status.usageAccess,
+                icon = Icons.Default.BarChart,
+                onOpen = { context.startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+            )
+        }
+        item {
+            PermissionActionCard(
+                title = "Notifications",
+                description = "Dipakai untuk notifikasi Sleep Gate ketika jadwal tidur aktif.",
+                granted = status.notifications,
+                icon = Icons.Default.Notifications,
+                onOpen = {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
+                    )
+                },
+            )
+        }
+        item {
+            PermissionActionCard(
+                title = "Exact Alarm",
+                description = "Dipakai untuk menjadwalkan Sleep Gate dengan waktu yang lebih presisi.",
+                granted = status.exactAlarm,
+                icon = Icons.Default.Alarm,
+                onOpen = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+                    } else {
+                        viewModel.showMessage("Exact Alarm sudah tersedia di Android ini.")
+                    }
+                },
+            )
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { navController.popBackStack() }, modifier = Modifier.weight(1f)) {
+                    Text("Kembali")
+                }
+                Button(onClick = { navController.navigate(Route.Settings.value) }, modifier = Modifier.weight(1f)) {
+                    Text("Settings")
                 }
             }
         }
@@ -990,10 +1168,10 @@ private fun StatsScreen(viewModel: SelfTimerViewModel) {
 }
 
 @Composable
-private fun SettingsScreen(viewModel: SelfTimerViewModel) {
-    val context = LocalContext.current
+private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHostController) {
     val pinState by viewModel.pinState.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
+    val permissionStatus = rememberPermissionStatus()
     var pin by rememberSaveable { mutableStateOf("") }
     var backup by rememberSaveable { mutableStateOf("") }
     val pinError = FormValidators.validatePin(pin)
@@ -1049,19 +1227,28 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel) {
         item {
             InfoCard {
                 SectionTitle("Permissions")
-                SettingsButton("Usage Access", Icons.Default.BarChart) {
-                    context.startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                }
-                SettingsButton("Notifications", Icons.Default.Notifications) {
-                    context.startActivity(
-                        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
-                    )
-                }
-                SettingsButton("Exact Alarm", Icons.Default.Alarm) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
-                    }
+                PermissionSummary(status = permissionStatus, onOpen = { navController.navigate(Route.Permissions.value) })
+            }
+        }
+        item {
+            InfoCard {
+                SectionTitle("Onboarding")
+                Text("Reset onboarding kalau ingin melihat ulang setup awal.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(
+                    onClick = {
+                        viewModel.requestConfirmation(
+                            ConfirmDialogState(
+                                title = "Reset onboarding?",
+                                message = "Setup awal akan muncul lagi saat app dibuka.",
+                                confirmLabel = "Reset",
+                                onConfirm = { viewModel.resetOnboarding() },
+                            ),
+                        )
+                    },
+                    enabled = !uiState.isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Reset onboarding")
                 }
             }
         }
@@ -1401,11 +1588,73 @@ private fun StatusRow(label: String, granted: Boolean) {
     }
 }
 
+@Composable
+private fun rememberPermissionStatus(): PermissionStatus {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var status by remember { mutableStateOf(PermissionStatus.from(context)) }
+
+    DisposableEffect(context, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                status = PermissionStatus.from(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    return status
+}
+
+@Composable
+private fun PermissionSummary(status: PermissionStatus, onOpen: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        StatusRow("Usage Access", status.usageAccess)
+        StatusRow("Notifications", status.notifications)
+        StatusRow("Exact Alarm", status.exactAlarm)
+        OutlinedButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Shield, contentDescription = null)
+            Text(" Kelola permissions")
+        }
+    }
+}
+
+@Composable
+private fun PermissionActionCard(
+    title: String,
+    description: String,
+    granted: Boolean,
+    icon: ImageVector,
+    onOpen: () -> Unit,
+) {
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            IconBadge(icon, if (granted) SelfTimerPrimary else SelfTimerAccent)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            StatusPill(if (granted) "OK" else "Setup", active = granted)
+        }
+        Button(
+            onClick = onOpen,
+            enabled = !granted,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (granted) "Sudah aktif" else "Buka Settings")
+        }
+    }
+}
+
 private data class PermissionStatus(
     val usageAccess: Boolean,
     val notifications: Boolean,
     val exactAlarm: Boolean,
 ) {
+    val allGranted: Boolean
+        get() = usageAccess && notifications && exactAlarm
+
     companion object {
         fun from(context: Context): PermissionStatus {
             val appOps = context.getSystemService(AppOpsManager::class.java)

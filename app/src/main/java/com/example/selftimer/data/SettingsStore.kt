@@ -1,6 +1,7 @@
 package com.example.selftimer.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -22,6 +23,7 @@ class SettingsStore(private val context: Context) {
     private val pinSaltKey = stringPreferencesKey("pin_salt")
     private val pinHashKey = stringPreferencesKey("pin_hash")
     private val pinUpdatedAtKey = stringPreferencesKey("pin_updated_at")
+    private val onboardingCompletedKey = booleanPreferencesKey("onboarding_completed")
 
     val pinState: Flow<PinState> = context.selfTimerDataStore.data.map { preferences ->
         PinState(
@@ -29,6 +31,10 @@ class SettingsStore(private val context: Context) {
             hash = preferences[pinHashKey].orEmpty(),
             updatedAt = preferences[pinUpdatedAtKey]?.toLongOrNull() ?: 0,
         )
+    }
+
+    val onboardingCompleted: Flow<Boolean> = context.selfTimerDataStore.data.map { preferences ->
+        preferences[onboardingCompletedKey] ?: false
     }
 
     suspend fun setPin(pin: String) {
@@ -43,5 +49,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun verifyPin(pin: String, state: PinState): Boolean =
         state.isConfigured && PinHasher.hashPin(pin, state.salt) == state.hash
-}
 
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.selfTimerDataStore.edit { preferences ->
+            preferences[onboardingCompletedKey] = completed
+        }
+    }
+}

@@ -88,6 +88,12 @@ class SelfTimerViewModel(
         com.example.selftimer.data.PinState(),
     )
 
+    val onboardingCompleted: StateFlow<Boolean> = repository.settingsStore.onboardingCompleted.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        false,
+    )
+
     val detail: StateFlow<DetailState> = selectedProfileId.flatMapLatest { profileId ->
         if (profileId == null) {
             flowOf(DetailState())
@@ -247,6 +253,26 @@ class SelfTimerViewModel(
             failureMessage = "PIN gagal disimpan.",
         ) {
             repository.settingsStore.setPin(pin)
+        }
+    }
+
+    fun completeOnboarding() {
+        runAction(
+            busyMessage = "Menyimpan onboarding...",
+            successMessage = "Setup awal selesai.",
+            failureMessage = "Setup awal gagal disimpan.",
+        ) {
+            repository.settingsStore.setOnboardingCompleted(true)
+        }
+    }
+
+    fun resetOnboarding() {
+        runAction(
+            busyMessage = "Mereset onboarding...",
+            successMessage = "Onboarding akan muncul lagi.",
+            failureMessage = "Onboarding gagal direset.",
+        ) {
+            repository.settingsStore.setOnboardingCompleted(false)
         }
     }
 
