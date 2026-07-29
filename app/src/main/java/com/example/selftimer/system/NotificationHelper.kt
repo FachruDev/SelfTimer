@@ -1,0 +1,59 @@
+package com.example.selftimer.system
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.example.selftimer.MainActivity
+import com.example.selftimer.R
+
+object NotificationHelper {
+    const val SLEEP_CHANNEL_ID = "sleep_gate"
+    private const val SLEEP_NOTIFICATION_ID = 2100
+
+    fun ensureChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            SLEEP_CHANNEL_ID,
+            "Sleep Gate",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Notifikasi saat jadwal tidur SelfTimer aktif"
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    fun showSleepGateNotification(context: Context, profileName: String) {
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_OPEN_SLEEP_GATE, true)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            100,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val notification = NotificationCompat.Builder(context, SLEEP_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("SelfTimer aktif")
+            .setContentText("$profileName sedang masuk jadwal tidur.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(true)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(false)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(SLEEP_NOTIFICATION_ID, notification)
+    }
+
+    fun cancelSleepGateNotification(context: Context) {
+        NotificationManagerCompat.from(context).cancel(SLEEP_NOTIFICATION_ID)
+    }
+}
+
