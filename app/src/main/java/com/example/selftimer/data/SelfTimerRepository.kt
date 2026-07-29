@@ -3,13 +3,17 @@ package com.example.selftimer.data
 import android.content.Context
 import android.content.Intent
 import android.app.usage.UsageStatsManager
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.provider.AlarmClock
 import com.example.selftimer.domain.ScheduleEngine
 import com.example.selftimer.domain.ScheduleRule
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonSyntaxException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -45,6 +49,13 @@ data class BackupPreview(
     val summary: String
         get() = "$profileCount profile, $limitCount limit, $whitelistCount whitelist, $statCount stat"
 }
+
+data class InstalledAppInfo(
+    val packageName: String,
+    val label: String,
+    val isLaunchable: Boolean,
+    val isSystemApp: Boolean,
+)
 
 class SelfTimerRepository(
     private val context: Context,
@@ -216,6 +227,53 @@ class SelfTimerRepository(
             limits = dao.getAllAppLimits().filter { it.profileId == profileId },
             whitelist = dao.getAllWhitelist().filter { it.profileId == profileId },
         )
+    }
+
+    suspend fun profileBundles(): List<ProfileBundle> {
+        val profiles = dao.getAllProfiles()
+        val schedules = dao.getSleepSchedules().associateBy { it.profileId }
+        val alarms = dao.getAlarmConfigs().associateBy { it.profileId }
+        val limits = dao.getAllAppLimits().groupBy { it.profileId }
+        val whitelist = dao.getAllWhitelist().groupBy { it.profileId }
+
+        return profiles.map { profile ->
+            ProfileBundle(
+                profile = profile,
+                schedule = schedules[profile.id],
+                alarm = alarms[profile.id],
+                limits = limits[profile.id].orEmpty(),
+                whitelist = whitelist[profile.id].orEmpty(),
+            )
+        }
+    }
+
+    suspend fun loadInstalledApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
+        val packageManager = context.packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val launchablePackages = packageManager
+            .queryIntentActivities(launcherIntent, 0)
+            .mapNotNull { it.activityInfo?.packageName }
+            .toSet()
+
+        packageManager
+            .getInstalledApplications(PackageManager.GET_META_DATA)
+            .asSequence()
+            .filter { it.packageName != context.packageName }
+            .map { app ->
+                InstalledAppInfo(
+                    packageName = app.packageName,
+                    label = runCatching { packageManager.getApplicationLabel(app).toString() }
+                        .getOrDefault(app.packageName),
+                    isLaunchable = app.packageName in launchablePackages,
+                    isSystemApp = app.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                )
+            }
+            .distinctBy { it.packageName.lowercase() }
+            .sortedWith(
+                compareByDescending<InstalledAppInfo> { it.isLaunchable }
+                    .thenBy { it.label.lowercase() },
+            )
+            .toList()
     }
 
     suspend fun exportBackup(): String {

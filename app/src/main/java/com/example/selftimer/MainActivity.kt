@@ -17,16 +17,21 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,13 +48,17 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -80,6 +89,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -113,14 +123,19 @@ import com.example.selftimer.data.AlarmConfigEntity
 import com.example.selftimer.data.AppLimitRuleEntity
 import com.example.selftimer.data.BackupPreview
 import com.example.selftimer.data.DayMasks
+import com.example.selftimer.data.InstalledAppInfo
 import com.example.selftimer.data.ProfileEntity
 import com.example.selftimer.data.SleepScheduleEntity
+import com.example.selftimer.data.UsageStatEntity
 import com.example.selftimer.data.WhitelistAppEntity
 import com.example.selftimer.domain.FormValidators
 import com.example.selftimer.domain.ScheduleEngine
 import com.example.selftimer.ui.ConfirmDialogState
+import com.example.selftimer.ui.DashboardState
 import com.example.selftimer.ui.DetailState
+import com.example.selftimer.ui.ProfileCardState
 import com.example.selftimer.ui.SelfTimerViewModel
+import com.example.selftimer.ui.StatsSummary
 import com.example.selftimer.ui.theme.SelfTimerAccent
 import com.example.selftimer.ui.theme.SelfTimerPrimary
 import com.example.selftimer.ui.theme.SelfTimerSecondary
@@ -277,13 +292,12 @@ private fun SelfTimerBottomBar(navController: NavHostController) {
 @Composable
 private fun DashboardScreen(viewModel: SelfTimerViewModel, navController: NavHostController) {
     val dashboard by viewModel.dashboard.collectAsState()
-    val permissionStatus = rememberPermissionStatus()
 
     ScreenList {
         item {
             AppHero(
                 title = "SelfTimer",
-                subtitle = "Focus gate pribadi untuk tidur dan batas app.",
+                subtitle = "Ringkasan jadwal tidur dan limit harian.",
                 icon = Icons.Default.Lock,
                 trailing = {
                     StatusPill(
@@ -294,79 +308,122 @@ private fun DashboardScreen(viewModel: SelfTimerViewModel, navController: NavHos
             )
         }
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = SelfTimerPrimary),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Status sekarang", color = SelfTimerSoftAccent, style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                dashboard.activeNowLabel,
-                                color = Color.White,
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        if (dashboard.overlap) {
-                            StatusPill(text = "Overlap", active = true)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            "Next: ${dashboard.nextScheduleLabel}",
-                            color = Color.White.copy(alpha = 0.86f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            "${dashboard.profiles.count { it.isActive }} aktif",
-                            color = SelfTimerSoftAccent,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-            }
+            DashboardStatusCard(dashboard)
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricTile(
-                    label = "Profiles",
-                    value = "${dashboard.profiles.size}",
+                    label = "Limit aktif",
+                    value = "${dashboard.totalLimitCount}",
                     icon = Icons.Default.Tune,
                     modifier = Modifier.weight(1f),
                 )
                 MetricTile(
-                    label = "Active",
-                    value = "${dashboard.profiles.count { it.isActive }}",
-                    icon = Icons.Default.Check,
+                    label = "Whitelist",
+                    value = "${dashboard.totalWhitelistCount}",
+                    icon = Icons.Default.Shield,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
         item {
-            InfoCard {
-                SectionTitle("Permissions")
-                PermissionSummary(status = permissionStatus, onOpen = { navController.navigate(Route.Permissions.value) })
-            }
+            HomeInsightCard(dashboard)
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { navController.navigate(Route.Profiles.value) }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.Tune, contentDescription = null)
-                    Text(" Profiles")
+            InfoCard {
+                SectionTitle("Aksi cepat")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = { navController.navigate(Route.Profiles.value) }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Tune, contentDescription = null)
+                        Text(" Profiles")
+                    }
+                    OutlinedButton(onClick = { navController.navigate(Route.Stats.value) }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.BarChart, contentDescription = null)
+                        Text(" Stats")
+                    }
                 }
-                OutlinedButton(onClick = { navController.navigate(Route.Gate.value) }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { navController.navigate(Route.Gate.value) }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Lock, contentDescription = null)
-                    Text(" Test Gate")
+                    Text(" Test Sleep Gate")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DashboardStatusCard(dashboard: DashboardState) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = SelfTimerPrimary),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Status sekarang", color = SelfTimerSoftAccent, style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        dashboard.activeNowLabel,
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (dashboard.overlap) {
+                    StatusPill(text = "Overlap", active = true)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                DashboardTinyMetric("Jadwal berikutnya", dashboard.nextScheduleLabel, Modifier.weight(1f))
+                DashboardTinyMetric("Alarm", dashboard.alarmLabel, Modifier.weight(1f))
+            }
+            Text(
+                "${dashboard.activeProfileCount} profile aktif dari ${dashboard.profiles.size} profile",
+                color = Color.White.copy(alpha = 0.78f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DashboardTinyMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = 0.10f))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(label, color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelMedium)
+        Text(value, color = SelfTimerSoftAccent, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun HomeInsightCard(dashboard: DashboardState) {
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            IconBadge(Icons.Default.BarChart, SelfTimerAccent)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Hari ini", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    if (dashboard.totalMinutesToday > 0) {
+                        "${dashboard.totalMinutesToday} menit tercatat, top app: ${dashboard.topAppLabel}"
+                    } else {
+                        "Belum ada penggunaan tercatat hari ini."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            StatusPill("${dashboard.limitReachedToday} limit", active = dashboard.limitReachedToday > 0)
         }
     }
 }
@@ -528,7 +585,7 @@ private fun PermissionCenterScreen(viewModel: SelfTimerViewModel, navController:
 
 @Composable
 private fun ProfilesScreen(viewModel: SelfTimerViewModel, navController: NavHostController) {
-    val profiles by viewModel.profiles.collectAsState()
+    val profileCards by viewModel.profileCards.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
     var newName by rememberSaveable { mutableStateOf("") }
     val newNameError = if (newName.isBlank()) "Nama profile wajib diisi." else null
@@ -543,40 +600,41 @@ private fun ProfilesScreen(viewModel: SelfTimerViewModel, navController: NavHost
             }
             item {
                 InfoCard {
-                    SectionTitle("Profile baru")
-                    ValidatedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        label = "Nama profile baru",
-                        error = newNameError,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(
-                        onClick = {
-                            viewModel.createProfile(newName) {
-                                newName = ""
-                                navController.navigate(Route.Detail.value)
-                            }
-                        },
-                        enabled = newNameError == null && !uiState.isBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Text(" Tambah profile")
+                    SectionTitle("Tambah profile")
+                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ValidatedTextField(
+                            value = newName,
+                            onValueChange = { newName = it },
+                            label = "Nama profile",
+                            error = newNameError,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = {
+                                viewModel.createProfile(newName) {
+                                    newName = ""
+                                    navController.navigate(Route.Detail.value)
+                                }
+                            },
+                            enabled = newNameError == null && !uiState.isBusy,
+                            modifier = Modifier.height(56.dp),
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Tambah profile")
+                        }
                     }
                 }
             }
-            if (profiles.isEmpty()) {
+            if (profileCards.isEmpty()) {
                 item {
-                    EmptyCard("Belum ada profile. Buat satu profile dulu untuk mulai.")
+                    EmptyCard("Belum ada profile. Buat satu profile untuk jadwal baru.")
                 }
             }
-            items(profiles, key = { it.id }) { profile ->
-                ProfileRow(
-                    profile = profile,
-                    onToggle = { if (!uiState.isBusy) viewModel.setProfileActive(profile.id, it) },
+            items(profileCards, key = { it.profile.id }) { card ->
+                ProfileCard(
+                    card = card,
+                    onToggle = { if (!uiState.isBusy) viewModel.setProfileActive(card.profile.id, it) },
                     onOpen = {
-                        viewModel.selectProfile(profile.id)
+                        viewModel.selectProfile(card.profile.id)
                         navController.navigate(Route.Detail.value)
                     },
                 )
@@ -585,21 +643,32 @@ private fun ProfilesScreen(viewModel: SelfTimerViewModel, navController: NavHost
 }
 
 @Composable
-private fun ProfileRow(profile: ProfileEntity, onToggle: (Boolean) -> Unit, onOpen: () -> Unit) {
-    ListItemCard(
-        title = profile.name,
-        subtitle = "${profile.obstacleCount} obstacle",
-        icon = Icons.Default.Lock,
-        trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusPill(text = if (profile.isActive) "On" else "Off", active = profile.isActive)
-                Switch(checked = profile.isActive, onCheckedChange = onToggle)
-                IconButton(onClick = onOpen) {
-                    Icon(Icons.Default.Tune, contentDescription = "Edit")
-                }
+private fun ProfileCard(card: ProfileCardState, onToggle: (Boolean) -> Unit, onOpen: () -> Unit) {
+    InfoCard(
+        modifier = Modifier.clickable(onClick = onOpen),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            IconBadge(Icons.Default.Lock, if (card.profile.isActive) SelfTimerPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(card.profile.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(card.dayLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        },
-    )
+            Switch(checked = card.profile.isActive, onCheckedChange = onToggle)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            CompactInfo("Tidur", card.sleepLabel, Modifier.weight(1f))
+            CompactInfo("Alarm", card.alarmLabel, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            StatusPill("${card.limitCount} limit", active = card.limitCount > 0)
+            StatusPill("${card.whitelistCount} whitelist", active = card.whitelistCount > 0)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onOpen) {
+                Icon(Icons.Default.Tune, contentDescription = null)
+                Text("Edit")
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -607,7 +676,12 @@ private fun ProfileRow(profile: ProfileEntity, onToggle: (Boolean) -> Unit, onOp
 private fun ProfileDetailScreen(viewModel: SelfTimerViewModel, navController: NavHostController) {
     val detail by viewModel.detail.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
+    val installedApps by viewModel.installedApps.collectAsState()
     val profile = detail.profile
+
+    LaunchedEffect(Unit) {
+        viewModel.loadInstalledApps()
+    }
 
     if (profile == null) {
         EmptyState("Pilih profile dulu dari halaman Profiles.")
@@ -653,8 +727,8 @@ private fun ProfileDetailScreen(viewModel: SelfTimerViewModel, navController: Na
     ScreenList {
         item {
             AppHero(
-                title = "Profile Detail",
-                subtitle = "Atur schedule, alarm, whitelist, dan app limit.",
+                title = profile.name,
+                subtitle = "Schedule, alarm, app limit, dan whitelist.",
                 icon = Icons.Default.Tune,
                 trailing = { StatusPill(text = if (active) "Aktif" else "Nonaktif", active = active) },
             )
@@ -674,7 +748,7 @@ private fun ProfileDetailScreen(viewModel: SelfTimerViewModel, navController: Na
         }
         item {
             InfoCard {
-                SectionTitle("Basic")
+                SectionTitle("Basic profile")
                 ValidatedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -701,21 +775,42 @@ private fun ProfileDetailScreen(viewModel: SelfTimerViewModel, navController: Na
                 SectionTitle("Sleep Schedule")
                 DayPicker(dayMask) { dayMask = it }
                 validation.dayError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ValidatedTextField(
-                        value = start,
-                        onValueChange = { start = it },
-                        label = "Mulai",
-                        error = validation.startError,
-                        modifier = Modifier.weight(1f),
-                    )
-                    ValidatedTextField(
-                        value = end,
-                        onValueChange = { end = it },
-                        label = "Selesai",
-                        error = validation.endError,
-                        modifier = Modifier.weight(1f),
-                    )
+                BoxWithConstraints {
+                    if (maxWidth < 380.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            ValidatedTextField(
+                                value = start,
+                                onValueChange = { start = it },
+                                label = "Mulai",
+                                error = validation.startError,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            ValidatedTextField(
+                                value = end,
+                                onValueChange = { end = it },
+                                label = "Selesai",
+                                error = validation.endError,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            ValidatedTextField(
+                                value = start,
+                                onValueChange = { start = it },
+                                label = "Mulai",
+                                error = validation.startError,
+                                modifier = Modifier.weight(1f),
+                            )
+                            ValidatedTextField(
+                                value = end,
+                                onValueChange = { end = it },
+                                label = "Selesai",
+                                error = validation.endError,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                 }
                 Text("Format jam: 21:00, 05:00")
             }
@@ -758,8 +853,8 @@ private fun ProfileDetailScreen(viewModel: SelfTimerViewModel, navController: Na
                 Text(" Simpan profile")
             }
         }
-        item { LimitEditor(profile.id, detail.limits, viewModel) }
-        item { WhitelistEditor(profile.id, detail.whitelist, viewModel) }
+        item { LimitEditor(profile.id, detail.limits, installedApps, viewModel) }
+        item { WhitelistEditor(profile.id, detail.whitelist, installedApps, viewModel) }
         item {
             OutlinedButton(
                 onClick = {
@@ -785,6 +880,7 @@ private fun ProfileDetailScreen(viewModel: SelfTimerViewModel, navController: Na
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DayPicker(dayMask: Int, onChange: (Int) -> Unit) {
     val days = listOf(
@@ -796,7 +892,11 @@ private fun DayPicker(dayMask: Int, onChange: (Int) -> Unit) {
         DayOfWeek.SATURDAY to "Sab",
         DayOfWeek.SUNDAY to "Min",
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         days.forEach { (day, label) ->
             val bit = dayToMask(day)
             FilterChip(
@@ -812,21 +912,40 @@ private fun DayPicker(dayMask: Int, onChange: (Int) -> Unit) {
 }
 
 @Composable
-private fun LimitEditor(profileId: Long, limits: List<AppLimitRuleEntity>, viewModel: SelfTimerViewModel) {
+private fun LimitEditor(
+    profileId: Long,
+    limits: List<AppLimitRuleEntity>,
+    installedApps: List<InstalledAppInfo>,
+    viewModel: SelfTimerViewModel,
+) {
     val uiState by viewModel.uiState.collectAsState()
     var label by rememberSaveable(profileId) { mutableStateOf("") }
     var packageName by rememberSaveable(profileId) { mutableStateOf("") }
     var minutes by rememberSaveable(profileId) { mutableStateOf("30") }
+    var pickerOpen by rememberSaveable(profileId) { mutableStateOf(false) }
     val validation = FormValidators.validateLimit(label, packageName, minutes)
+    val selectedApp = installedApps.firstOrNull { it.packageName == packageName }
 
     InfoCard {
         SectionTitle("App Usage Limit")
         if (limits.isEmpty()) {
-            Text("Belum ada limit app.")
+            EmptyInline("Belum ada limit app.")
         }
         limits.forEach { rule ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("${rule.label} - ${rule.limitMinutes} menit", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                AppInitialBadge(rule.label)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(rule.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${rule.limitMinutes} menit per hari", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
                 IconButton(
                     onClick = {
                         viewModel.requestConfirmation(
@@ -845,19 +964,12 @@ private fun LimitEditor(profileId: Long, limits: List<AppLimitRuleEntity>, viewM
                 }
             }
         }
-        ValidatedTextField(
-            value = label,
-            onValueChange = { label = it },
-            label = "Label app",
-            error = validation.error("label"),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        ValidatedTextField(
-            value = packageName,
-            onValueChange = { packageName = it },
-            label = "Package name",
+        SelectedAppBox(
+            appLabel = selectedApp?.label ?: label,
+            packageName = packageName,
+            placeholder = "Pilih aplikasi untuk dibatasi",
+            onPick = { pickerOpen = true },
             error = validation.error("packageName"),
-            modifier = Modifier.fillMaxWidth(),
         )
         ValidatedTextField(
             value = minutes,
@@ -879,23 +991,56 @@ private fun LimitEditor(profileId: Long, limits: List<AppLimitRuleEntity>, viewM
             Text("Tambah limit")
         }
     }
+
+    if (pickerOpen) {
+        AppPickerDialog(
+            title = "Pilih app untuk limit",
+            apps = installedApps,
+            excludedPackages = limits.map { it.packageName }.toSet(),
+            onDismiss = { pickerOpen = false },
+            onSelect = { app ->
+                label = app.label
+                packageName = app.packageName
+                pickerOpen = false
+            },
+        )
+    }
 }
 
 @Composable
-private fun WhitelistEditor(profileId: Long, whitelist: List<WhitelistAppEntity>, viewModel: SelfTimerViewModel) {
+private fun WhitelistEditor(
+    profileId: Long,
+    whitelist: List<WhitelistAppEntity>,
+    installedApps: List<InstalledAppInfo>,
+    viewModel: SelfTimerViewModel,
+) {
     val uiState by viewModel.uiState.collectAsState()
     var label by rememberSaveable(profileId) { mutableStateOf("") }
     var packageName by rememberSaveable(profileId) { mutableStateOf("") }
+    var pickerOpen by rememberSaveable(profileId) { mutableStateOf(false) }
     val validation = FormValidators.validateWhitelist(label, packageName)
+    val selectedApp = installedApps.firstOrNull { it.packageName == packageName }
 
     InfoCard {
         SectionTitle("Whitelist Apps")
         if (whitelist.isEmpty()) {
-            Text("Belum ada whitelist tambahan.")
+            EmptyInline("Belum ada whitelist tambahan.")
         }
         whitelist.forEach { app ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("${app.label} (${app.packageName})", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                AppInitialBadge(app.label)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(app.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(app.packageName, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 IconButton(
                     onClick = {
                         viewModel.requestConfirmation(
@@ -914,19 +1059,12 @@ private fun WhitelistEditor(profileId: Long, whitelist: List<WhitelistAppEntity>
                 }
             }
         }
-        ValidatedTextField(
-            value = label,
-            onValueChange = { label = it },
-            label = "Label app",
-            error = validation.error("label"),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        ValidatedTextField(
-            value = packageName,
-            onValueChange = { packageName = it },
-            label = "Package name",
+        SelectedAppBox(
+            appLabel = selectedApp?.label ?: label,
+            packageName = packageName,
+            placeholder = "Pilih aplikasi penting",
+            onPick = { pickerOpen = true },
             error = validation.error("packageName"),
-            modifier = Modifier.fillMaxWidth(),
         )
         TextButton(
             onClick = {
@@ -940,6 +1078,192 @@ private fun WhitelistEditor(profileId: Long, whitelist: List<WhitelistAppEntity>
             Text("Tambah whitelist")
         }
     }
+
+    if (pickerOpen) {
+        AppPickerDialog(
+            title = "Pilih app whitelist",
+            apps = installedApps,
+            excludedPackages = whitelist.map { it.packageName }.toSet(),
+            onDismiss = { pickerOpen = false },
+            onSelect = { app ->
+                label = app.label
+                packageName = app.packageName
+                pickerOpen = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun SelectedAppBox(
+    appLabel: String,
+    packageName: String,
+    placeholder: String,
+    onPick: () -> Unit,
+    error: String?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .border(
+                    BorderStroke(
+                        1.dp,
+                        if (error == null) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.error,
+                    ),
+                    RoundedCornerShape(8.dp),
+                )
+                .clickable(onClick = onPick)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AppInitialBadge(appLabel.ifBlank { "?" })
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    appLabel.ifBlank { placeholder },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (packageName.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    packageName.ifBlank { "Package akan otomatis terisi setelah memilih app." },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.Default.Search, contentDescription = null, tint = SelfTimerPrimary)
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+private fun AppPickerDialog(
+    title: String,
+    apps: List<InstalledAppInfo>,
+    excludedPackages: Set<String>,
+    onDismiss: () -> Unit,
+    onSelect: (InstalledAppInfo) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val filteredApps by remember(apps, excludedPackages, query, showAll) {
+        derivedStateOf {
+            apps
+                .asSequence()
+                .filter { showAll || it.isLaunchable }
+                .filter { it.packageName !in excludedPackages }
+                .filter {
+                    query.isBlank() ||
+                        it.label.contains(query, ignoreCase = true) ||
+                        it.packageName.contains(query, ignoreCase = true)
+                }
+                .take(80)
+                .toList()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Cari aplikasi") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !showAll, onClick = { showAll = false }, label = { Text("Launcher") })
+                    FilterChip(selected = showAll, onClick = { showAll = true }, label = { Text("Semua") })
+                }
+                if (apps.isEmpty()) {
+                    EmptyInline("Daftar app sedang dimuat atau tidak tersedia.")
+                } else if (filteredApps.isEmpty()) {
+                    EmptyInline("Tidak ada app yang cocok.")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(filteredApps, key = { it.packageName }) { app ->
+                            AppPickerRow(app, onClick = { onSelect(app) })
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup")
+            }
+        },
+    )
+}
+
+@Composable
+private fun AppPickerRow(app: InstalledAppInfo, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AppInitialBadge(app.label)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(app.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(app.packageName, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (app.isLaunchable) {
+            StatusPill("App", active = true)
+        }
+    }
+}
+
+@Composable
+private fun AppInitialBadge(label: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(SelfTimerSecondary.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+            color = SelfTimerSecondary,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+private fun EmptyInline(message: String) {
+    Text(
+        message,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(12.dp),
+    )
 }
 
 @Composable
@@ -993,12 +1317,6 @@ private fun SleepGateScreen(viewModel: SelfTimerViewModel) {
         animationSpec = tween(durationMillis = 450),
         label = "sleepGateButtonY",
     )
-    val progress by animateFloatAsState(
-        targetValue = ((step - 1).coerceAtLeast(0).toFloat() / obstacleCount.coerceAtLeast(1)).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 350),
-        label = "sleepGateProgress",
-    )
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -1022,22 +1340,13 @@ private fun SleepGateScreen(viewModel: SelfTimerViewModel) {
                 }
                 Column {
                     Text("Sleep Gate", color = Color.White, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                    Text("Obstacle ${step.coerceAtMost(obstacleCount)} / $obstacleCount", color = SelfTimerSoftAccent)
+                    Text("Selesaikan dulu sebelum lanjut.", color = SelfTimerSoftAccent)
                 }
             }
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                color = SelfTimerAccent,
-                trackColor = Color.White.copy(alpha = 0.18f),
-            )
         }
 
         if (step <= obstacleCount) {
-            val label = if (delayLeft > 0) "Tunggu ${delayLeft}s" else messages[(step - 1) % messages.size]
+            val message = messages[(step - 1) % messages.size]
             Card(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -1050,8 +1359,8 @@ private fun SleepGateScreen(viewModel: SelfTimerViewModel) {
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Kalau memang perlu buka, selesaikan semua langkah dulu.", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                    Text("Tombol akan pindah posisi setiap berhasil diklik.", color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.bodyMedium)
+                    Text(message, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Tombol lanjut akan pindah setelah jeda selesai.", color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.bodyMedium)
                 }
             }
             Button(
@@ -1060,7 +1369,7 @@ private fun SleepGateScreen(viewModel: SelfTimerViewModel) {
                 modifier = Modifier.offset(x = maxWidth * animatedX, y = maxHeight * animatedY),
                 colors = ButtonDefaults.buttonColors(containerColor = SelfTimerAccent),
             ) {
-                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Lanjut", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else {
             Column(
@@ -1092,18 +1401,28 @@ private fun SleepGateScreen(viewModel: SelfTimerViewModel) {
                 if (pinMessage.isNotBlank()) Text(pinMessage, color = MaterialTheme.colorScheme.tertiary)
             }
         }
+
+        if (delayLeft > 0) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Tunggu sebentar") },
+                text = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator()
+                        Text("Lanjut lagi dalam ${delayLeft}s.")
+                    }
+                },
+                confirmButton = {},
+            )
+        }
     }
 }
 
 @Composable
 private fun StatsScreen(viewModel: SelfTimerViewModel) {
     val stats by viewModel.stats.collectAsState()
+    val summary by viewModel.statsSummary.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
-    var label by rememberSaveable { mutableStateOf("") }
-    var packageName by rememberSaveable { mutableStateOf("") }
-    var minutes by rememberSaveable { mutableStateOf("30") }
-    var reached by rememberSaveable { mutableStateOf(false) }
-    val validation = FormValidators.validateManualStat(label, packageName, minutes)
 
     ScreenList {
         item {
@@ -1111,79 +1430,99 @@ private fun StatsScreen(viewModel: SelfTimerViewModel) {
                 title = "Stats",
                 subtitle = "Pantau penggunaan app dan limit harian.",
                 icon = Icons.Default.BarChart,
-                trailing = { StatusPill("${stats.size} item", active = stats.isNotEmpty()) },
+                trailing = { StatusPill(summary.dateLabel, active = stats.isNotEmpty()) },
             )
         }
         item {
-            Button(
-                onClick = { viewModel.refreshUsageStats() },
-                enabled = !uiState.isBusy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Default.BarChart, contentDescription = null)
-                Text(" Refresh dari Usage Access")
-            }
+            StatsSummaryCard(summary)
         }
         item {
             InfoCard {
-                SectionTitle("Tambah stat manual")
-                ValidatedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    label = "Label app",
-                    error = validation.error("label"),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                ValidatedTextField(
-                    value = packageName,
-                    onValueChange = { packageName = it },
-                    label = "Package name",
-                    error = validation.error("packageName"),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                ValidatedTextField(
-                    value = minutes,
-                    onValueChange = { minutes = it.filter(Char::isDigit).take(4) },
-                    label = "Durasi menit",
-                    error = validation.error("minutes"),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(reached, { reached = it })
-                    Text("Limit tercapai")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionTitle("Top app hari ini", Modifier.weight(1f))
+                    OutlinedButton(onClick = { viewModel.refreshUsageStats() }, enabled = !uiState.isBusy) {
+                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Text("Refresh")
+                    }
                 }
-                Button(
-                    onClick = {
-                        viewModel.addManualStat(label, packageName, minutes.toIntOrNull() ?: 0, reached)
-                        label = ""
-                        packageName = ""
-                    },
-                    enabled = validation.isValid && !uiState.isBusy,
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Text(" Tambah stat")
+                if (summary.topApps.isEmpty()) {
+                    EmptyInline("Belum ada data usage hari ini. Tekan Refresh setelah Usage Access aktif.")
+                } else {
+                    UsageBarChart(summary.topApps)
                 }
             }
         }
         if (stats.isEmpty()) {
             item {
-                EmptyCard("Belum ada statistik. Refresh dari Usage Access atau tambah stat manual.")
+                EmptyCard("Belum ada statistik. Refresh dari Usage Access untuk mulai membaca limit app.")
             }
         }
         items(stats, key = { it.id }) { stat ->
-            ListItemCard(
-                title = stat.label,
-                subtitle = "${stat.dateKey} - ${stat.usedMinutes} menit",
-                icon = Icons.Default.BarChart,
-                trailing = {
-                    if (stat.limitReached) {
-                        StatusPill("Limit", active = true)
-                    } else {
-                        StatusPill("Normal", active = false)
-                    }
-                },
-            )
+            UsageStatCard(stat)
+        }
+    }
+}
+
+@Composable
+private fun StatsSummaryCard(summary: StatsSummary) {
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            IconBadge(Icons.Default.BarChart, SelfTimerAccent)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Ringkasan hari ini", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(summary.dateLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+            StatusPill("${summary.limitReachedCount} limit", active = summary.limitReachedCount > 0)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            CompactInfo("Total", "${summary.totalMinutes} menit", Modifier.weight(1f))
+            CompactInfo("Top app", summary.topAppLabel, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun UsageBarChart(stats: List<UsageStatEntity>) {
+    val maxMinutes = stats.maxOfOrNull { it.usedMinutes }?.coerceAtLeast(1) ?: 1
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        stats.forEach { stat ->
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stat.label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${stat.usedMinutes}m", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth((stat.usedMinutes.toFloat() / maxMinutes).coerceIn(0.04f, 1f))
+                            .fillMaxHeight()
+                            .background(if (stat.limitReached) SelfTimerAccent else SelfTimerPrimary),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageStatCard(stat: UsageStatEntity) {
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AppInitialBadge(stat.label)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(stat.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${stat.dateKey} - ${stat.packageName}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            StatusPill("${stat.usedMinutes}m", active = stat.limitReached)
+        }
+        if (stat.limitReached) {
+            Text("Limit harian tercapai.", color = SelfTimerAccent, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -1237,7 +1576,7 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
         item {
             AppHero(
                 title = "Settings",
-                subtitle = "PIN, permission, dan backup config.",
+                subtitle = "Keamanan, permission, backup, dan recovery.",
                 icon = Icons.Default.Settings,
             )
         }
@@ -1304,13 +1643,14 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
                     enabled = !uiState.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null)
                     Text("Reset onboarding")
                 }
             }
         }
         item {
             InfoCard {
-                SectionTitle("Backup JSON")
+                SectionTitle("Backup & restore")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
                         onClick = {
@@ -1322,6 +1662,7 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
                         enabled = !uiState.isBusy,
                         modifier = Modifier.weight(1f),
                     ) {
+                        Icon(Icons.Default.Download, contentDescription = null)
                         Text("Export text")
                     }
                     OutlinedButton(
@@ -1335,6 +1676,7 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
                         enabled = !uiState.isBusy,
                         modifier = Modifier.weight(1f),
                     ) {
+                        Icon(Icons.Default.Download, contentDescription = null)
                         Text("Export file")
                     }
                 }
@@ -1344,6 +1686,7 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
                         enabled = !uiState.isBusy,
                         modifier = Modifier.weight(1f),
                     ) {
+                        Icon(Icons.Default.Upload, contentDescription = null)
                         Text("Pilih file")
                     }
                     OutlinedButton(
@@ -1351,6 +1694,7 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
                         enabled = backupError == null && !uiState.isBusy,
                         modifier = Modifier.weight(1f),
                     ) {
+                        Icon(Icons.Default.Search, contentDescription = null)
                         Text("Preview")
                     }
                 }
@@ -1392,6 +1736,7 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
                     enabled = backupPreview != null && backupError == null && !uiState.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    Icon(Icons.Default.Upload, contentDescription = null)
                     Text("Import backup")
                 }
                 ValidatedTextField(
@@ -1411,7 +1756,7 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
         }
         item {
             InfoCard {
-                SectionTitle("Reset data lokal")
+                SectionTitle("Danger zone")
                 Text(
                     "Menghapus semua profile, schedule, whitelist, limit, dan stats lalu membuat ulang default Weeknight. PIN tetap disimpan.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1444,6 +1789,7 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
                     enabled = pinState.isConfigured && resetPinError == null && !uiState.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    Icon(Icons.Default.Delete, contentDescription = null)
                     Text("Reset data")
                 }
             }
@@ -1606,6 +1952,20 @@ private fun MiniMetric(label: String, value: String, icon: ImageVector, modifier
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+@Composable
+private fun CompactInfo(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -10,6 +10,7 @@ import com.example.selftimer.data.AlarmConfigEntity
 import com.example.selftimer.data.AppLimitRuleEntity
 import com.example.selftimer.data.BackupPreview
 import com.example.selftimer.data.DayMasks
+import com.example.selftimer.data.InstalledAppInfo
 import com.example.selftimer.data.ProfileEntity
 import com.example.selftimer.data.SelfTimerRepository
 import com.example.selftimer.data.SleepScheduleEntity
@@ -25,9 +26,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 data class DetailState(
@@ -44,6 +47,30 @@ data class DashboardState(
     val activeNowLabel: String = "Belum aktif",
     val nextScheduleLabel: String = "-",
     val overlap: Boolean = false,
+    val activeProfileCount: Int = 0,
+    val totalLimitCount: Int = 0,
+    val totalWhitelistCount: Int = 0,
+    val alarmLabel: String = "-",
+    val totalMinutesToday: Int = 0,
+    val limitReachedToday: Int = 0,
+    val topAppLabel: String = "-",
+)
+
+data class ProfileCardState(
+    val profile: ProfileEntity,
+    val dayLabel: String,
+    val sleepLabel: String,
+    val alarmLabel: String,
+    val limitCount: Int,
+    val whitelistCount: Int,
+)
+
+data class StatsSummary(
+    val totalMinutes: Int = 0,
+    val limitReachedCount: Int = 0,
+    val topAppLabel: String = "-",
+    val dateLabel: String = LocalDate.now().toString(),
+    val topApps: List<UsageStatEntity> = emptyList(),
 )
 
 data class ConfirmDialogState(
@@ -69,8 +96,11 @@ class SelfTimerViewModel(
 ) : AndroidViewModel(application) {
     private val selectedProfileId = MutableStateFlow<Long?>(null)
     private val _uiState = MutableStateFlow(AppUiState())
+    private val presentationRefresh = MutableStateFlow(0)
+    private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
 
     val uiState: StateFlow<AppUiState> = _uiState
+    val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps
 
     val profiles: StateFlow<List<ProfileEntity>> = repository.profiles.stateIn(
         viewModelScope,
@@ -83,6 +113,20 @@ class SelfTimerViewModel(
         SharingStarted.WhileSubscribed(5_000),
         emptyList(),
     )
+
+    val statsSummary: StateFlow<StatsSummary> = repository.usageStats.map { currentStats ->
+        val today = LocalDate.now().toString()
+        val todayStats = currentStats
+            .filter { it.dateKey == today }
+            .sortedByDescending { it.usedMinutes }
+        StatsSummary(
+            totalMinutes = todayStats.sumOf { it.usedMinutes },
+            limitReachedCount = todayStats.count { it.limitReached },
+            topAppLabel = todayStats.firstOrNull()?.label ?: "-",
+            dateLabel = today,
+            topApps = todayStats.take(6),
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StatsSummary())
 
     val pinState = repository.settingsStore.pinState.stateIn(
         viewModelScope,
@@ -112,12 +156,41 @@ class SelfTimerViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailState())
 
-    val dashboard: StateFlow<DashboardState> = profiles.flatMapLatest { currentProfiles ->
-        flowOf(currentProfiles)
-    }.combine(repository.usageStats) { currentProfiles, _ ->
+    val profileCards: StateFlow<List<ProfileCardState>> = profiles.combine(presentationRefresh) { currentProfiles, _ ->
+        currentProfiles
+    }.flatMapLatest {
+        flowOf(
+            repository.profileBundles().map { bundle ->
+                val schedule = bundle.schedule
+                val sleepLabel = schedule?.let {
+                    "${ScheduleEngine.minutesToLabel(it.startMinute)} - ${ScheduleEngine.minutesToLabel(it.endMinute)}"
+                } ?: "Belum ada jadwal"
+                val alarmLabel = bundle.alarm?.takeIf { it.enabled }?.let {
+                    ScheduleEngine.minutesToLabel(it.alarmMinute)
+                } ?: "Alarm off"
+                ProfileCardState(
+                    profile = bundle.profile,
+                    dayLabel = schedule?.let { ScheduleEngine.dayLabel(it.dayMask) } ?: "-",
+                    sleepLabel = sleepLabel,
+                    alarmLabel = alarmLabel,
+                    limitCount = bundle.limits.size,
+                    whitelistCount = bundle.whitelist.size,
+                )
+            },
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val dashboard: StateFlow<DashboardState> = combine(profiles, repository.usageStats, presentationRefresh) { currentProfiles, currentStats, _ ->
         val rules = repository.scheduleRules()
+        val bundles = repository.profileBundles()
         val active = ScheduleEngine.activeScheduleAt(rules, LocalDateTime.now())
         val next = ScheduleEngine.nextScheduleStart(rules, LocalDateTime.now())
+        val today = LocalDate.now().toString()
+        val todayStats = currentStats.filter { it.dateKey == today }
+        val nextAlarm = bundles
+            .filter { it.profile.isActive && it.alarm?.enabled == true }
+            .minByOrNull { it.alarm?.alarmMinute ?: Int.MAX_VALUE }
+            ?.alarm
         DashboardState(
             profiles = currentProfiles,
             activeProfile = currentProfiles.firstOrNull { it.id == active?.rule?.profileId },
@@ -128,6 +201,13 @@ class SelfTimerViewModel(
                 "${it.dayOfWeek.name.lowercase().replaceFirstChar(Char::uppercase)} ${"%02d:%02d".format(it.hour, it.minute)}"
             } ?: "-",
             overlap = active?.hasOverlap == true,
+            activeProfileCount = currentProfiles.count { it.isActive },
+            totalLimitCount = bundles.sumOf { it.limits.size },
+            totalWhitelistCount = bundles.sumOf { it.whitelist.size },
+            alarmLabel = nextAlarm?.let { ScheduleEngine.minutesToLabel(it.alarmMinute) } ?: "-",
+            totalMinutesToday = todayStats.sumOf { it.usedMinutes },
+            limitReachedToday = todayStats.count { it.limitReached },
+            topAppLabel = todayStats.maxByOrNull { it.usedMinutes }?.label ?: "-",
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardState())
 
@@ -215,6 +295,7 @@ class SelfTimerViewModel(
             failureMessage = "Limit app gagal ditambahkan. Pastikan package belum ada.",
         ) {
             repository.addLimit(profileId, label, packageName, minutes)
+            bumpPresentationRefresh()
         }
     }
 
@@ -225,6 +306,7 @@ class SelfTimerViewModel(
             failureMessage = "Limit app gagal dihapus.",
         ) {
             repository.deleteLimit(id)
+            bumpPresentationRefresh()
         }
     }
 
@@ -235,6 +317,7 @@ class SelfTimerViewModel(
             failureMessage = "Whitelist gagal ditambahkan. Pastikan package belum ada.",
         ) {
             repository.addWhitelist(profileId, label, packageName)
+            bumpPresentationRefresh()
         }
     }
 
@@ -245,6 +328,7 @@ class SelfTimerViewModel(
             failureMessage = "Whitelist gagal dihapus.",
         ) {
             repository.deleteWhitelist(id)
+            bumpPresentationRefresh()
         }
     }
 
@@ -304,6 +388,15 @@ class SelfTimerViewModel(
         }
     }
 
+    fun loadInstalledApps() {
+        if (_installedApps.value.isNotEmpty()) return
+        viewModelScope.launch {
+            runCatching { repository.loadInstalledApps() }
+                .onSuccess { apps -> _installedApps.value = apps }
+                .onFailure { showMessage("Daftar app gagal dimuat.") }
+        }
+    }
+
     fun checkSleepGateNow(onActive: () -> Unit) {
         viewModelScope.launch {
             val active = repository.activeSleepScheduleNow()
@@ -348,6 +441,7 @@ class SelfTimerViewModel(
             onFailure { onDone(false) }
             repository.importBackup(json)
             reschedule()
+            bumpPresentationRefresh()
             onSuccess { onDone(true) }
         }
     }
@@ -364,6 +458,7 @@ class SelfTimerViewModel(
             }
             repository.resetLocalData()
             reschedule()
+            bumpPresentationRefresh()
             onSuccess { onDone(true) }
         }
     }
@@ -396,6 +491,10 @@ class SelfTimerViewModel(
             scheduleNextSleepGate(repository.scheduleRules())
             schedulePeriodicUsageChecks()
         }
+    }
+
+    private fun bumpPresentationRefresh() {
+        presentationRefresh.update { it + 1 }
     }
 
     private fun runAction(
