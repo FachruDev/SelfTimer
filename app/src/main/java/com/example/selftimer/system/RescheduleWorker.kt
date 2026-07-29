@@ -12,8 +12,10 @@ class RescheduleWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as SelfTimerApplication
         app.repository.ensureDefaultProfile()
-        SelfTimerScheduler(applicationContext).scheduleNextSleepGate(app.repository.scheduleRules())
+        SelfTimerScheduler(applicationContext).apply {
+            scheduleNextSleepGate(app.repository.scheduleRules())
+            schedulePeriodicUsageChecks()
+        }
         return Result.success()
     }
 }
-

@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -109,6 +111,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.selftimer.data.AlarmConfigEntity
 import com.example.selftimer.data.AppLimitRuleEntity
+import com.example.selftimer.data.BackupPreview
 import com.example.selftimer.data.DayMasks
 import com.example.selftimer.data.ProfileEntity
 import com.example.selftimer.data.SleepScheduleEntity
@@ -172,6 +175,7 @@ private fun SelfTimerApp(viewModel: SelfTimerViewModel, startInGate: Boolean) {
     val snackbarHostState = remember { SnackbarHostState() }
     val navEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navEntry?.destination?.route
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(uiState.snackbarMessage) {
         val message = uiState.snackbarMessage ?: return@LaunchedEffect
@@ -186,6 +190,23 @@ private fun SelfTimerApp(viewModel: SelfTimerViewModel, startInGate: Boolean) {
                 launchSingleTop = true
             }
         }
+    }
+
+    DisposableEffect(lifecycleOwner, onboardingCompleted, currentRoute) {
+        val observer = LifecycleEventObserver { _, event ->
+            val canOpenGate = onboardingCompleted &&
+                currentRoute != Route.Gate.value &&
+                currentRoute != Route.Onboarding.value
+            if (event == Lifecycle.Event.ON_RESUME && canOpenGate) {
+                viewModel.checkSleepGateNow {
+                    navController.navigate(Route.Gate.value) {
+                        launchSingleTop = true
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -1169,13 +1190,48 @@ private fun StatsScreen(viewModel: SelfTimerViewModel) {
 
 @Composable
 private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHostController) {
+    val context = LocalContext.current
     val pinState by viewModel.pinState.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
     val permissionStatus = rememberPermissionStatus()
     var pin by rememberSaveable { mutableStateOf("") }
     var backup by rememberSaveable { mutableStateOf("") }
+    var backupPreview by remember { mutableStateOf<BackupPreview?>(null) }
+    var resetPin by rememberSaveable { mutableStateOf("") }
     val pinError = FormValidators.validatePin(pin)
     val backupError = FormValidators.validateBackupJson(backup)
+    val resetPinError = FormValidators.validatePin(resetPin)
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    output.write(backup.toByteArray())
+                } ?: error("Output file tidak tersedia.")
+            }.onSuccess {
+                viewModel.showMessage("Backup tersimpan ke file.")
+            }.onFailure {
+                viewModel.showMessage("Backup gagal ditulis ke file.")
+            }
+        }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("File tidak bisa dibaca.")
+            }.onSuccess { text ->
+                backup = text
+                backupPreview = null
+                viewModel.previewBackup(text) { backupPreview = it }
+            }.onFailure {
+                viewModel.showMessage("File backup gagal dibaca.")
+            }
+        }
+    }
 
     ScreenList {
         item {
@@ -1255,33 +1311,95 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
         item {
             InfoCard {
                 SectionTitle("Backup JSON")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
-                        onClick = { viewModel.exportBackup { backup = it } },
+                        onClick = {
+                            viewModel.exportBackup {
+                                backup = it
+                                backupPreview = null
+                            }
+                        },
                         enabled = !uiState.isBusy,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Text("Export")
+                        Text("Export text")
                     }
                     OutlinedButton(
                         onClick = {
-                            viewModel.requestConfirmation(
-                                ConfirmDialogState(
-                                    title = "Import backup?",
-                                    message = "Config sekarang akan diganti dengan data dari JSON backup.",
-                                    confirmLabel = "Import",
-                                    destructive = true,
-                                    onConfirm = { viewModel.importBackup(backup) {} },
-                                ),
-                            )
+                            viewModel.exportBackup {
+                                backup = it
+                                backupPreview = null
+                                exportBackupLauncher.launch("selftimer-backup-${System.currentTimeMillis()}.json")
+                            }
                         },
-                        enabled = backupError == null && !uiState.isBusy,
+                        enabled = !uiState.isBusy,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Text("Import")
+                        Text("Export file")
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                        enabled = !uiState.isBusy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Pilih file")
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.previewBackup(backup) { backupPreview = it } },
+                        enabled = backupError == null && !uiState.isBusy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Preview")
+                    }
+                }
+                backupPreview?.let { preview ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("Preview import", style = MaterialTheme.typography.titleMedium)
+                        Text(preview.summary, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "${preview.activeProfileCount} profile aktif, ${preview.scheduleCount} schedule, ${preview.alarmCount} alarm",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        val preview = backupPreview ?: return@Button
+                        viewModel.requestConfirmation(
+                            ConfirmDialogState(
+                                title = "Import backup?",
+                                message = "Config sekarang akan diganti dengan ${preview.summary}.",
+                                confirmLabel = "Import",
+                                destructive = true,
+                                onConfirm = {
+                                    viewModel.importBackup(backup) { success ->
+                                        if (success) backupPreview = null
+                                    }
+                                },
+                            ),
+                        )
+                    },
+                    enabled = backupPreview != null && backupError == null && !uiState.isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Import backup")
                 }
                 ValidatedTextField(
                     value = backup,
-                    onValueChange = { backup = it },
+                    onValueChange = {
+                        backup = it
+                        backupPreview = null
+                    },
                     label = "JSON backup",
                     error = backupError,
                     singleLine = false,
@@ -1289,6 +1407,45 @@ private fun SettingsScreen(viewModel: SelfTimerViewModel, navController: NavHost
                         .fillMaxWidth()
                         .height(180.dp),
                 )
+            }
+        }
+        item {
+            InfoCard {
+                SectionTitle("Reset data lokal")
+                Text(
+                    "Menghapus semua profile, schedule, whitelist, limit, dan stats lalu membuat ulang default Weeknight. PIN tetap disimpan.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ValidatedTextField(
+                    value = resetPin,
+                    onValueChange = { resetPin = it.filter(Char::isDigit).take(8) },
+                    label = "Konfirmasi PIN",
+                    error = if (pinState.isConfigured) resetPinError else "Set PIN dulu sebelum reset data.",
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        viewModel.requestConfirmation(
+                            ConfirmDialogState(
+                                title = "Reset semua data?",
+                                message = "Data lokal akan direset ke default Weeknight. Aksi ini tidak bisa dibatalkan.",
+                                confirmLabel = "Reset data",
+                                destructive = true,
+                                onConfirm = {
+                                    viewModel.resetLocalData(resetPin) { success ->
+                                        if (success) resetPin = ""
+                                    }
+                                },
+                            ),
+                        )
+                    },
+                    enabled = pinState.isConfigured && resetPinError == null && !uiState.isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Reset data")
+                }
             }
         }
     }

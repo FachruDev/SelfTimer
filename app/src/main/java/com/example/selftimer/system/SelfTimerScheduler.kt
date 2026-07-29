@@ -5,10 +5,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import com.example.selftimer.domain.ScheduleEngine
 import com.example.selftimer.domain.ScheduleRule
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.concurrent.TimeUnit
 
 class SelfTimerScheduler(private val context: Context) {
     private val alarmManager = context.getSystemService(AlarmManager::class.java)
@@ -31,5 +35,14 @@ class SelfTimerScheduler(private val context: Context) {
 
         alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
     }
-}
 
+    fun schedulePeriodicUsageChecks() {
+        val request = PeriodicWorkRequestBuilder<AppLimitWorker>(15, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            "self_timer_app_limit_checks",
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request,
+        )
+    }
+}

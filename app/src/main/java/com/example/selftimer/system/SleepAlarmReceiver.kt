@@ -21,11 +21,13 @@ class SleepAlarmReceiver : BroadcastReceiver() {
                 if (active != null) {
                     NotificationHelper.showSleepGateNotification(context, active.rule.profileName)
                 }
-                SelfTimerScheduler(context).scheduleNextSleepGate(rules)
+                SelfTimerScheduler(context).apply {
+                    scheduleNextSleepGate(rules)
+                    schedulePeriodicUsageChecks()
+                }
             } finally {
                 pendingResult.finish()
             }
         }
     }
 }
-

@@ -8,8 +8,10 @@ import com.example.selftimer.domain.ScheduleEngine
 import com.example.selftimer.domain.ScheduleRule
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonSyntaxException
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 data class ProfileBundle(
@@ -29,6 +31,20 @@ data class SelfTimerBackup(
     val whitelist: List<WhitelistAppEntity>,
     val stats: List<UsageStatEntity>,
 )
+
+data class BackupPreview(
+    val version: Int,
+    val profileCount: Int,
+    val activeProfileCount: Int,
+    val scheduleCount: Int,
+    val alarmCount: Int,
+    val limitCount: Int,
+    val whitelistCount: Int,
+    val statCount: Int,
+) {
+    val summary: String
+        get() = "$profileCount profile, $limitCount limit, $whitelistCount whitelist, $statCount stat"
+}
 
 class SelfTimerRepository(
     private val context: Context,
@@ -102,6 +118,9 @@ class SelfTimerRepository(
     }
 
     suspend fun addLimit(profileId: Long, label: String, packageName: String, minutes: Int) {
+        if (dao.appLimitPackageCount(profileId, packageName) > 0) {
+            error("Limit untuk package ini sudah ada.")
+        }
         dao.insertAppLimit(
             AppLimitRuleEntity(
                 profileId = profileId,
@@ -115,6 +134,9 @@ class SelfTimerRepository(
     suspend fun deleteLimit(id: Long) = dao.deleteAppLimit(id)
 
     suspend fun addWhitelist(profileId: Long, label: String, packageName: String) {
+        if (dao.whitelistPackageCount(profileId, packageName) > 0) {
+            error("Whitelist untuk package ini sudah ada.")
+        }
         dao.insertWhitelistApp(
             WhitelistAppEntity(
                 profileId = profileId,
@@ -138,11 +160,11 @@ class SelfTimerRepository(
         )
     }
 
-    suspend fun refreshUsageStatsFromSystem() {
+    suspend fun refreshUsageStatsFromSystem(): List<UsageStatEntity> {
         val activeProfileIds = dao.getActiveProfiles().map { it.id }.toSet()
         val activeLimits = dao.getAllAppLimits()
             .filter { it.enabled && it.profileId in activeProfileIds }
-        if (activeLimits.isEmpty()) return
+        if (activeLimits.isEmpty()) return emptyList()
 
         val usageStatsManager = context.getSystemService(UsageStatsManager::class.java)
         val startOfDay = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -152,18 +174,17 @@ class SelfTimerRepository(
             .groupBy { it.packageName }
             .mapValues { entry -> entry.value.sumOf { it.totalTimeInForeground } / 60_000L }
 
-        activeLimits.forEach { limit ->
+        return activeLimits.map { limit ->
             val usedMinutes = usageByPackage[limit.packageName]?.toInt() ?: 0
-            dao.insertUsageStat(
-                UsageStatEntity(
-                    packageName = limit.packageName,
-                    label = limit.label,
-                    dateKey = LocalDate.now().toString(),
-                    usedMinutes = usedMinutes,
-                    limitReached = usedMinutes >= limit.limitMinutes,
-                ),
+            UsageStatEntity(
+                packageName = limit.packageName,
+                label = limit.label,
+                dateKey = LocalDate.now().toString(),
+                usedMinutes = usedMinutes,
+                limitReached = usedMinutes >= limit.limitMinutes,
             )
-        }
+        }.onEach { dao.insertUsageStat(it) }
+            .filter { it.limitReached }
     }
 
     suspend fun scheduleRules(): List<ScheduleRule> {
@@ -182,6 +203,9 @@ class SelfTimerRepository(
             )
         }
     }
+
+    suspend fun activeSleepScheduleNow() =
+        ScheduleEngine.activeScheduleAt(scheduleRules(), LocalDateTime.now())
 
     suspend fun profileBundle(profileId: Long): ProfileBundle? {
         val profile = dao.getProfile(profileId) ?: return null
@@ -206,8 +230,22 @@ class SelfTimerRepository(
         return gson.toJson(backup)
     }
 
+    suspend fun previewBackup(json: String): BackupPreview {
+        val backup = parseBackup(json)
+        return BackupPreview(
+            version = backup.version,
+            profileCount = backup.profiles.size,
+            activeProfileCount = backup.profiles.count { it.isActive },
+            scheduleCount = backup.schedules.size,
+            alarmCount = backup.alarms.size,
+            limitCount = backup.limits.size,
+            whitelistCount = backup.whitelist.size,
+            statCount = backup.stats.size,
+        )
+    }
+
     suspend fun importBackup(json: String) {
-        val backup = gson.fromJson(json, SelfTimerBackup::class.java)
+        val backup = parseBackup(json)
         dao.clearUsageStats()
         dao.clearWhitelist()
         dao.clearAppLimits()
@@ -220,6 +258,33 @@ class SelfTimerRepository(
         backup.limits.forEach { dao.insertAppLimit(it) }
         backup.whitelist.forEach { dao.insertWhitelistApp(it) }
         backup.stats.forEach { dao.insertUsageStat(it) }
+    }
+
+    suspend fun resetLocalData() {
+        dao.clearUsageStats()
+        dao.clearWhitelist()
+        dao.clearAppLimits()
+        dao.clearAlarmConfigs()
+        dao.clearSleepSchedules()
+        dao.clearProfiles()
+        ensureDefaultProfile()
+    }
+
+    private fun parseBackup(json: String): SelfTimerBackup {
+        val backup = try {
+            gson.fromJson(json, SelfTimerBackup::class.java)
+        } catch (exception: JsonSyntaxException) {
+            null
+        } ?: error("Backup JSON tidak valid.")
+
+        if (backup.version != 1) error("Versi backup tidak didukung.")
+        if (backup.profiles.isEmpty()) error("Backup tidak punya profile.")
+        val profileIds = backup.profiles.map { it.id }.toSet()
+        if (backup.schedules.any { it.profileId !in profileIds }) error("Backup punya schedule tanpa profile.")
+        if (backup.alarms.any { it.profileId !in profileIds }) error("Backup punya alarm tanpa profile.")
+        if (backup.limits.any { it.profileId !in profileIds }) error("Backup punya limit tanpa profile.")
+        if (backup.whitelist.any { it.profileId !in profileIds }) error("Backup punya whitelist tanpa profile.")
+        return backup
     }
 
     fun openSystemAlarm(alarmMinute: Int) {

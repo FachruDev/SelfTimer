@@ -81,6 +81,9 @@ interface SelfTimerDao {
     @Query("SELECT * FROM app_limit_rules")
     suspend fun getAllAppLimits(): List<AppLimitRuleEntity>
 
+    @Query("SELECT COUNT(*) FROM app_limit_rules WHERE profileId = :profileId AND LOWER(packageName) = LOWER(:packageName)")
+    suspend fun appLimitPackageCount(profileId: Long, packageName: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAppLimit(rule: AppLimitRuleEntity): Long
 
@@ -95,6 +98,9 @@ interface SelfTimerDao {
 
     @Query("SELECT * FROM whitelist_apps")
     suspend fun getAllWhitelist(): List<WhitelistAppEntity>
+
+    @Query("SELECT COUNT(*) FROM whitelist_apps WHERE profileId = :profileId AND LOWER(packageName) = LOWER(:packageName)")
+    suspend fun whitelistPackageCount(profileId: Long, packageName: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWhitelistApp(app: WhitelistAppEntity): Long

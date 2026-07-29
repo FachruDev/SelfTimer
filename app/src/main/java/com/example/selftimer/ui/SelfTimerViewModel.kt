@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.selftimer.SelfTimerApplication
 import com.example.selftimer.data.AlarmConfigEntity
 import com.example.selftimer.data.AppLimitRuleEntity
+import com.example.selftimer.data.BackupPreview
 import com.example.selftimer.data.DayMasks
 import com.example.selftimer.data.ProfileEntity
 import com.example.selftimer.data.SelfTimerRepository
@@ -15,6 +16,7 @@ import com.example.selftimer.data.SleepScheduleEntity
 import com.example.selftimer.data.UsageStatEntity
 import com.example.selftimer.data.WhitelistAppEntity
 import com.example.selftimer.domain.ScheduleEngine
+import com.example.selftimer.system.NotificationHelper
 import com.example.selftimer.system.SelfTimerScheduler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -210,7 +212,7 @@ class SelfTimerViewModel(
         runAction(
             busyMessage = "Menambahkan limit...",
             successMessage = "Limit app ditambahkan.",
-            failureMessage = "Limit app gagal ditambahkan.",
+            failureMessage = "Limit app gagal ditambahkan. Pastikan package belum ada.",
         ) {
             repository.addLimit(profileId, label, packageName, minutes)
         }
@@ -230,7 +232,7 @@ class SelfTimerViewModel(
         runAction(
             busyMessage = "Menambahkan whitelist...",
             successMessage = "Whitelist ditambahkan.",
-            failureMessage = "Whitelist gagal ditambahkan.",
+            failureMessage = "Whitelist gagal ditambahkan. Pastikan package belum ada.",
         ) {
             repository.addWhitelist(profileId, label, packageName)
         }
@@ -302,6 +304,18 @@ class SelfTimerViewModel(
         }
     }
 
+    fun checkSleepGateNow(onActive: () -> Unit) {
+        viewModelScope.launch {
+            val active = repository.activeSleepScheduleNow()
+            if (active != null) {
+                NotificationHelper.showSleepGateNotification(getApplication(), active.rule.profileName)
+                onActive()
+            } else {
+                NotificationHelper.cancelSleepGateNotification(getApplication())
+            }
+        }
+    }
+
     fun exportBackup(onExported: (String) -> Unit) {
         runAction(
             busyMessage = "Membuat backup...",
@@ -313,6 +327,18 @@ class SelfTimerViewModel(
         }
     }
 
+    fun previewBackup(json: String, onPreview: (BackupPreview?) -> Unit) {
+        runAction(
+            busyMessage = "Mengecek backup...",
+            successMessage = "Backup siap diimport.",
+            failureMessage = "Backup tidak valid.",
+        ) {
+            val preview = repository.previewBackup(json)
+            onSuccess { onPreview(preview) }
+            onFailure { onPreview(null) }
+        }
+    }
+
     fun importBackup(json: String, onDone: (Boolean) -> Unit) {
         runAction(
             busyMessage = "Mengimport backup...",
@@ -321,6 +347,22 @@ class SelfTimerViewModel(
         ) {
             onFailure { onDone(false) }
             repository.importBackup(json)
+            reschedule()
+            onSuccess { onDone(true) }
+        }
+    }
+
+    fun resetLocalData(pin: String, onDone: (Boolean) -> Unit) {
+        runAction(
+            busyMessage = "Mereset data...",
+            successMessage = "Data direset ke default.",
+            failureMessage = "Reset data gagal. PIN mungkin salah.",
+        ) {
+            onFailure { onDone(false) }
+            if (!repository.settingsStore.verifyPin(pin, pinState.value)) {
+                error("PIN salah.")
+            }
+            repository.resetLocalData()
             reschedule()
             onSuccess { onDone(true) }
         }
@@ -350,7 +392,10 @@ class SelfTimerViewModel(
     }
 
     private suspend fun reschedule() {
-        SelfTimerScheduler(getApplication()).scheduleNextSleepGate(repository.scheduleRules())
+        SelfTimerScheduler(getApplication()).apply {
+            scheduleNextSleepGate(repository.scheduleRules())
+            schedulePeriodicUsageChecks()
+        }
     }
 
     private fun runAction(
